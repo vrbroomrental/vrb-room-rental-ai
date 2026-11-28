@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+
+<!-- Full-bleed on a phone; the app inside handles the safe-area insets itself. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+
+<!-- Added to the home screen from HERE, so this page owns the icon, the name and the status-bar colour. -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<!-- "default", not black-translucent: iOS then reserves the status bar and hands the page exactly what is left
+     (the billing dashboard's wrapper measured the translucent variant leaving a strip under the tab bar). -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="VRB AI">
+<link rel="apple-touch-icon" href="images/icon-ios.png">
+<link rel="icon" href="images/icon-ios.png">
+<link rel="manifest" href="manifest.webmanifest">
+
+<meta name="theme-color" content="#EFE8D9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14110C" media="(prefers-color-scheme: dark)">
+
+<!-- A private tool on a public domain: keep it out of search results. -->
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+
+<title>VRB AI Assistant</title>
+
+<style>
+  :root { --bg:#EFE8D9; --ink:#191510; --muted:#7E7462; --accent:#8A6B22; --line:#DFD4BE; color-scheme:light; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#14110C; --ink:#F2EBDB; --muted:#9A9080; --accent:#D6B052; --line:#3A3225; color-scheme:dark; }
+  }
+  :root[data-theme="dark"] { --bg:#14110C; --ink:#F2EBDB; --muted:#9A9080; --accent:#D6B052; --line:#3A3225; color-scheme:dark; }
+
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    -webkit-text-size-adjust: 100%;
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
+  }
+
+  /* #stage is a plain div stretched by offsets (an iframe is a replaced element and would fall back to
+     300x150); the iframe fills it with percentages of a box that is already the right size. */
+  #stage { position: fixed; inset: 0; background: var(--bg); }
+  #stage iframe { display: block; border: 0; width: 100%; height: 100%; }
+
+  #boot {
+    position: fixed; inset: 0; z-index: 2;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px; padding: 0 28px; text-align: center;
+    color: var(--muted); background: var(--bg);
+    transition: opacity .3s ease;
+  }
+  #boot.gone { opacity: 0; pointer-events: none; }
+  #boot img { width: 62px; height: auto; }
+  #boot .name {
+    font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+    font-size: 21px; font-weight: 600; color: var(--ink); letter-spacing: -.01em;
+  }
+  .spin {
+    width: 20px; height: 20px;
+    border: 2px solid var(--line); border-top-color: var(--accent);
+    border-radius: 50%; animation: sp .7s linear infinite;
+  }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; opacity: .5 } }
+  #boot .late { display: none; max-width: 25em; font-size: 13.5px; }
+  #boot.slow .late { display: block; }
+  #boot a { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<div id="boot">
+  <img src="images/icon.png" alt="">
+  <div class="name">VRB AI Assistant</div>
+  <div class="spin"></div>
+  <div class="late">
+    Still opening. Google can be slow to wake up the first time each day.
+    If it does not clear, <a id="direct" href="#" target="_blank" rel="noopener">open it directly</a>.
+  </div>
+</div>
+
+<!-- camera: lets the photo picker offer "Take Photo" from inside the cross-origin frame. -->
+<div id="stage">
+  <iframe id="app" title="VRB AI Assistant" allow="camera; clipboard-write" referrerpolicy="no-referrer" src=""></iframe>
+</div>
+
+<script>
+  // ── The only line you edit ────────────────────────────────────────────────
+  // Apps Script → Deploy → Manage deployments → copy the Web app URL (it ends in /exec).
+  var APP_URL = 'https://script.google.com/macros/s/AKfycbzK7MzHgf7wp1p8RIwSsD1eX6OoRS191XCikr9u1tJy5a-oL2S6kfmmCVYzQ5-kAoIF/exec';
+
+
+  var frame = document.getElementById('app');
+  var boot = document.getElementById('boot');
+  var stage = document.getElementById('stage');
+  var TOKEN_KEY = 'vrb_ai_token';
+  var THEME_KEY = 'vrb_ai_theme';
+
+  /**
+   * Put the viewport back after the keyboard (from the billing dashboard's wrapper). iOS shifts and shrinks the
+   * viewport for the focused field and, in a home-screen app, does not always undo it; the field is in a
+   * cross-origin frame, but visualViewport reports it here. Keyboard up (visual viewport shorter than the layout
+   * viewport): leave it alone. Keyboard gone: undo only what it disturbed.
+   */
+  function settle() {
+    var vv = window.visualViewport;
+    if (!vv) return;
+    if (vv.height < window.innerHeight - 1) return;
+    if (window.pageYOffset || document.documentElement.scrollTop) window.scrollTo(0, 0);
+    var full = Math.round(vv.height + vv.offsetTop);
+    var want = full > window.innerHeight + 1 ? full + 'px' : '';
+    if (stage.style.height !== want) stage.style.height = want;
+  }
+  if (window.visualViewport) {
+    var settleTimer = null;
+    var later = function () { clearTimeout(settleTimer); settleTimer = setTimeout(settle, 150); };
+    window.visualViewport.addEventListener('resize', later);
+    window.visualViewport.addEventListener('scroll', later);
+  }
+  window.addEventListener('resize', settle);
+  window.addEventListener('orientationchange', function () { setTimeout(settle, 300); });
+  window.addEventListener('pageshow', settle);
+  settle();
+
+  function store(key, value) {
+    try {
+      if (value) localStorage.setItem(key, value); else localStorage.removeItem(key);
+    } catch (e) { /* private mode: not remembered */ }
+  }
+  function read(key) {
+    try { return localStorage.getItem(key) || ''; } catch (e) { return ''; }
+  }
+
+  /** Paints this page (and the status bar) in the theme picked inside the app; '' follows the phone. */
+  function wearTheme(theme) {
+    var metas = document.querySelectorAll('meta[name="theme-color"]');
+    if (theme === 'light' || theme === 'dark') {
+      document.documentElement.setAttribute('data-theme', theme);
+      for (var i = 0; i < metas.length; i++) metas[i].setAttribute('content', theme === 'dark' ? '#14110C' : '#EFE8D9');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+      for (var j = 0; j < metas.length; j++) {
+        metas[j].setAttribute('content', /dark/.test(metas[j].getAttribute('media') || '') ? '#14110C' : '#EFE8D9');
+      }
+    }
+  }
+
+  document.getElementById('direct').href = APP_URL;
+
+  if (APP_URL.indexOf('PASTE_') === 0) {
+    boot.innerHTML = '<div style="line-height:1.6"><b>Not set up yet.</b><br>' +
+      'Put the Apps Script <code>/exec</code> URL into <code>APP_URL</code> in <code>index.html</code>.</div>';
+  } else {
+    // The theme picked last time rides in the query string, so the app is served already wearing it.
+    var savedTheme = read(THEME_KEY);
+    if (savedTheme === 'light' || savedTheme === 'dark') {
+      wearTheme(savedTheme);
+      frame.src = APP_URL + (APP_URL.indexOf('?') < 0 ? '?' : '&') + 'theme=' + encodeURIComponent(savedTheme);
+    } else {
+      frame.src = APP_URL;
+    }
+    var landed = false;
+    frame.addEventListener('load', function () { landed = true; boot.classList.add('gone'); });
+    setTimeout(function () { if (!landed) boot.classList.add('slow'); }, 6000);
+  }
+
+  /**
+   * Messages from the app. Apps Script serves it two or three frames down (script.google.com, then a sandbox on
+   * *.googleusercontent.com), so a message is accepted only from those origins AND from a window inside OUR
+   * frame: any other page could be on googleusercontent.com too.
+   *
+   * The app asks for the sign-in it handed over earlier: a cross-site frame's storage can be emptied by iOS
+   * between launches, this page's own storage keeps. The token goes back only to the window that asked, at the
+   * origin it asked from.
+   */
+  function fromOurApp(e) {
+    var o = e.origin;
+    if (!(o === 'https://script.google.com' || /^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(o))) return false;
+    var w = e.source;
+    for (var hops = 0; w && hops < 6; hops++) {
+      if (w === frame.contentWindow) return true;
+      var up;
+      try { up = w.parent; } catch (err) { return false; }
+      if (!up || up === w) return false;
+      w = up;
+    }
+    return false;
+  }
+
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || typeof d !== 'object' || !fromOurApp(e)) return;
+    if (d.vrb === 'theme') {
+      var t = String(d.theme || '');
+      store(THEME_KEY, t === 'light' || t === 'dark' ? t : '');
+      wearTheme(t);
+    } else if (d.vrb === 'ai-hello') {
+      try { e.source.postMessage({ vrb: 'ai-token', token: read(TOKEN_KEY) }, e.origin); } catch (err) { /* gone */ }
+    } else if (d.vrb === 'ai-token') {
+      if (typeof d.token === 'string' && /^[0-9a-f]{48,80}$/.test(d.token)) store(TOKEN_KEY, d.token);
+    } else if (d.vrb === 'ai-logout') {
+      store(TOKEN_KEY, '');
+    }
+  });
+</script>
+</body>
+</html>

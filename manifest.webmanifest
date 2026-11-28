@@ -1,0 +1,14 @@
+{
+  "name": "VRB AI Assistant",
+  "short_name": "VRB AI",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#EFE8D9",
+  "theme_color": "#EFE8D9",
+  "icons": [
+    { "src": "images/icon-ios.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "images/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
