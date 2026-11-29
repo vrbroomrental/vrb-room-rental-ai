@@ -13,9 +13,12 @@
      (the billing dashboard's wrapper measured the translucent variant leaving a strip under the tab bar). -->
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="VRB AI">
-<link rel="apple-touch-icon" href="images/icon-ios.png">
-<link rel="icon" href="images/icon-ios.png">
-<link rel="manifest" href="manifest.webmanifest">
+<!-- ?v=3: the ✨ icons (29 Nov 2026; v3: opaque cream, like the dashboard's); a new query makes phones fetch them again.
+     iOS keeps the home-screen icon it saved: remove the app from the home screen and add it again to see the new one. -->
+<link rel="apple-touch-icon" sizes="180x180" href="images/icon-180.png?v=3">
+<link rel="icon" type="image/png" sizes="32x32" href="images/favicon-32.png?v=3">
+<link rel="icon" type="image/png" sizes="192x192" href="images/icon-192.png?v=3">
+<link rel="manifest" href="manifest.webmanifest?v=3">
 
 <meta name="theme-color" content="#EFE8D9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14110C" media="(prefers-color-scheme: dark)">
@@ -26,8 +29,19 @@
 
 <title>VRB AI Assistant</title>
 
+<script>
+  // The appearance picked inside the app last time, before the first paint (no light flash in dark mode).
+  (function () {
+    var t = '';
+    try { t = localStorage.getItem('vrb_ai_theme') || ''; } catch (e) { t = ''; }
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  })();
+</script>
+
 <style>
-  :root { --bg:#EFE8D9; --ink:#191510; --muted:#7E7462; --accent:#8A6B22; --line:#DFD4BE; color-scheme:light; }
+  /* The app's own tokens (src/Index.html): the splash here and the app's first screen must match exactly. */
+  :root { --bg:#EFE8D9; --ink:#191510; --muted:#7E7462; --accent:#8A6B22; --line:#DFD4BE;
+    --serif:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif; color-scheme:light; }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) { --bg:#14110C; --ink:#F2EBDB; --muted:#9A9080; --accent:#D6B052; --line:#3A3225; color-scheme:dark; }
   }
@@ -37,14 +51,19 @@
     margin: 0; padding: 0; height: 100%; overflow: hidden;
     background: var(--bg); color: var(--ink);
     -webkit-text-size-adjust: 100%;
-    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   }
 
   /* #stage is a plain div stretched by offsets (an iframe is a replaced element and would fall back to
-     300x150); the iframe fills it with percentages of a box that is already the right size. */
+     300x150); the iframe fills it with percentages of a box that is already the right size.
+     The frame stays invisible until the app says it has drawn its first real screen ({vrb:'ready'}), so Google's
+     own white outer page never shows. */
   #stage { position: fixed; inset: 0; background: var(--bg); }
-  #stage iframe { display: block; border: 0; width: 100%; height: 100%; }
+  #stage iframe { display: block; border: 0; width: 100%; height: 100%; background: var(--bg);
+    opacity: 0; transition: opacity .3s ease; }
+  #stage.ready iframe { opacity: 1; }
 
+  /* The splash. src/Index.html draws the SAME one (#splash there): same mark, sizes, words and position. */
   #boot {
     position: fixed; inset: 0; z-index: 2;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -53,19 +72,19 @@
     transition: opacity .3s ease;
   }
   #boot.gone { opacity: 0; pointer-events: none; }
-  #boot img { width: 62px; height: auto; }
-  #boot .name {
-    font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
-    font-size: 21px; font-weight: 600; color: var(--ink); letter-spacing: -.01em;
-  }
+  #boot .mark { font-size: 54px; line-height: 62px; height: 62px; }
+  #boot .name { font-family: var(--serif); font-size: 21px; font-weight: 600; color: var(--ink); letter-spacing: -.01em; }
+  #boot .kicker { margin-top: -12px; font-size: 10.5px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--accent); }
   .spin {
-    width: 20px; height: 20px;
+    width: 20px; height: 20px; box-sizing: border-box;
     border: 2px solid var(--line); border-top-color: var(--accent);
     border-radius: 50%; animation: sp .7s linear infinite;
   }
   @keyframes sp { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spin { animation: none; opacity: .5 } }
-  #boot .late { display: none; max-width: 25em; font-size: 13.5px; }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; opacity: .5 } #stage iframe, #boot { transition: none } }
+  /* Out of the centred column, so the mark does not move when it appears. */
+  #boot .late { display: none; position: absolute; left: 28px; right: 28px; bottom: calc(40px + env(safe-area-inset-bottom));
+    margin: 0 auto; max-width: 25em; font-size: 13.5px; line-height: 1.45; }
   #boot.slow .late { display: block; }
   #boot a { color: var(--accent); }
 </style>
@@ -73,9 +92,10 @@
 <body>
 
 <div id="boot">
-  <img src="images/icon.png" alt="">
-  <div class="name">VRB AI Assistant</div>
-  <div class="spin"></div>
+  <div class="mark" aria-hidden="true">✨</div>
+  <div class="name">VRB Room Rental</div>
+  <div class="kicker">AI Assistant</div>
+  <div class="spin" id="bootSpin" role="status" aria-label="Loading…"></div>
   <div class="late">
     Still opening. Google can be slow to wake up the first time each day.
     If it does not clear, <a id="direct" href="#" target="_blank" rel="noopener">open it directly</a>.
@@ -84,20 +104,29 @@
 
 <!-- camera: lets the photo picker offer "Take Photo" from inside the cross-origin frame. -->
 <div id="stage">
-  <iframe id="app" title="VRB AI Assistant" allow="camera; clipboard-write" referrerpolicy="no-referrer" src=""></iframe>
+  <iframe id="app" title="VRB AI Assistant" allow="camera; clipboard-write" referrerpolicy="no-referrer"></iframe>
 </div>
 
 <script>
+  // The app's splash spinner runs on the same wall-clock phase, so the two match through the cross-fade.
+  document.getElementById('bootSpin').style.animationDelay = -(Date.now() % 700) + 'ms';
+
   // ── The only line you edit ────────────────────────────────────────────────
   // Apps Script → Deploy → Manage deployments → copy the Web app URL (it ends in /exec).
   var APP_URL = 'https://script.google.com/macros/s/AKfycbzDI-XEOJ7hHNjHWcR1vnlitCdrudmmw3vQ2WUZWa3txcl4Q_9G3Fo0xQdPHLWiuIW8/exec';
 
+  // Where Apps Script serves the app (script.google.com, then a sandbox on *.googleusercontent.com).
+  var APP_ORIGINS = /^https:\/\/(script\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/;
 
   var frame = document.getElementById('app');
   var boot = document.getElementById('boot');
   var stage = document.getElementById('stage');
   var TOKEN_KEY = 'vrb_ai_token';
   var THEME_KEY = 'vrb_ai_theme';
+  // The frame loaded but the app never said "ready": show it anyway. Long enough for Google's inner sandbox frame to
+  // paint after its outer page has loaded on a cold start (a shorter wait could show that white outer page).
+  var READY_FALLBACK_MS = 4000;
+  var appWin = null, appOrigin = '';
 
   /**
    * Put the viewport back after the keyboard (from the billing dashboard's wrapper). iOS shifts and shrinks the
@@ -114,11 +143,31 @@
     var want = full > window.innerHeight + 1 ? full + 'px' : '';
     if (stage.style.height !== want) stage.style.height = want;
   }
+
+  /**
+   * The app cannot see the iPhone keyboard (its frame keeps its size); only this page can. So the visible band
+   * of the frame goes to the app whenever the visual viewport moves: top and height in the frame's own pixels,
+   * and whether a keyboard is up. The app fits its sheets and the AI composer into that band.
+   */
+  function sendViewport() {
+    var vv = window.visualViewport;
+    if (!vv || !appWin) return;
+    var r = stage.getBoundingClientRect();
+    var top = Math.max(0, Math.round(vv.offsetTop - r.top));
+    var h = Math.round(Math.min(r.height - top, vv.height));
+    var kb = (window.innerHeight - vv.height) > 80;   // a keyboard, not a toolbar wobble
+    try { appWin.postMessage({ vrb: 'vv', top: top, h: h, kb: kb }, appOrigin); } catch (e) { /* frame gone */ }
+  }
+
   if (window.visualViewport) {
-    var settleTimer = null;
-    var later = function () { clearTimeout(settleTimer); settleTimer = setTimeout(settle, 150); };
-    window.visualViewport.addEventListener('resize', later);
-    window.visualViewport.addEventListener('scroll', later);
+    var settleTimer = null, vvFrame = 0;
+    var onViewport = function () {
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(settle, 150);
+      if (!vvFrame) vvFrame = requestAnimationFrame(function () { vvFrame = 0; sendViewport(); });
+    };
+    window.visualViewport.addEventListener('resize', onViewport);
+    window.visualViewport.addEventListener('scroll', onViewport);
   }
   window.addEventListener('resize', settle);
   window.addEventListener('orientationchange', function () { setTimeout(settle, 300); });
@@ -148,6 +197,16 @@
     }
   }
 
+  /** The app has drawn its first real screen: fade it in and the splash out, together. */
+  var shown = false;
+  function reveal() {
+    if (shown) return;
+    shown = true;
+    stage.classList.add('ready');
+    boot.classList.add('gone');
+    boot.classList.remove('slow');
+  }
+
   document.getElementById('direct').href = APP_URL;
 
   if (APP_URL.indexOf('PASTE_') === 0) {
@@ -162,9 +221,9 @@
     } else {
       frame.src = APP_URL;
     }
-    var landed = false;
-    frame.addEventListener('load', function () { landed = true; boot.classList.add('gone'); });
-    setTimeout(function () { if (!landed) boot.classList.add('slow'); }, 6000);
+    // The frame has no src in the markup, so the only load events are the app's (never an early about:blank one).
+    frame.addEventListener('load', function () { if (frame.getAttribute('src')) setTimeout(reveal, READY_FALLBACK_MS); });
+    setTimeout(function () { if (!shown) boot.classList.add('slow'); }, 6000);
   }
 
   /**
@@ -177,8 +236,7 @@
    * origin it asked from.
    */
   function fromOurApp(e) {
-    var o = e.origin;
-    if (!(o === 'https://script.google.com' || /^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(o))) return false;
+    if (!APP_ORIGINS.test(e.origin)) return false;
     var w = e.source;
     for (var hops = 0; w && hops < 6; hops++) {
       if (w === frame.contentWindow) return true;
@@ -193,7 +251,12 @@
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || typeof d !== 'object' || !fromOurApp(e)) return;
-    if (d.vrb === 'theme') {
+    appWin = e.source;
+    appOrigin = e.origin;
+    if (d.vrb === 'ready') {
+      reveal();
+      sendViewport();
+    } else if (d.vrb === 'theme') {
       var t = String(d.theme || '');
       store(THEME_KEY, t === 'light' || t === 'dark' ? t : '');
       wearTheme(t);
