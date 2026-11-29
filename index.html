@@ -238,6 +238,98 @@
   }
 
   /**
+   * The app's mic. Google's frames don't pass the microphone down to the app (their allow list has no
+   * "microphone"), so THIS page records: the app sends {vrb:'mic-start', url, ticket} (a 15-minute pass from its
+   * Apps Script), this page records up to 2 minutes, sends the recording to the Messenger bot's Worker (Whisper on
+   * Cloudflare, capped per day there) and hands back {vrb:'mic-text', text}, or {vrb:'mic-error', reason}.
+   * Nothing is kept here: the recording goes once, to that one address, and is dropped.
+   */
+  var MIC_MAX_MS = 120000;
+  var mic = { rec: null, stream: null, chunks: [], started: 0, timer: null, url: '', ticket: '', to: null, origin: '', cancel: false };
+  function micTell(msg) { try { if (mic.to) mic.to.postMessage(msg, mic.origin); } catch (e) { /* the app is gone */ } }
+  function micType() {
+    var types = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
+    for (var i = 0; i < types.length; i++) {
+      try { if (window.MediaRecorder && MediaRecorder.isTypeSupported(types[i])) return types[i]; } catch (e) { /* old */ }
+    }
+    return '';
+  }
+  function micRelease() {
+    clearTimeout(mic.timer);
+    if (mic.stream) mic.stream.getTracks().forEach(function (t) { t.stop(); });   // the orange dot goes at once
+    mic.stream = null;
+  }
+  function micStart(d, to, origin) {
+    if (mic.rec || mic.stream) return;
+    mic.to = to; mic.origin = origin; mic.cancel = false;
+    mic.url = String(d.url || ''); mic.ticket = String(d.ticket || '');
+    if (!/^https:\/\/[a-z0-9.-]+\/app\/transcribe$/i.test(mic.url) || !/^\d{12,15}\.[0-9a-f]{64}$/.test(mic.ticket)) {
+      micTell({ vrb: 'mic-error', reason: 'failed' });
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      micTell({ vrb: 'mic-error', reason: 'unsupported' });
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } }).then(function (stream) {
+      if (mic.cancel) { mic.stream = stream; micRelease(); micTell({ vrb: 'mic-state', state: 'idle' }); return; }
+      mic.stream = stream;
+      var type = micType(), rec;
+      try { rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 }); }
+      catch (e) { rec = new MediaRecorder(stream); }
+      mic.rec = rec;
+      mic.chunks = [];
+      rec.ondataavailable = function (e) { if (e.data && e.data.size) mic.chunks.push(e.data); };
+      rec.onstop = micFinish;
+      rec.start();
+      mic.started = Date.now();
+      mic.timer = setTimeout(function () { micStop(false); }, MIC_MAX_MS);
+      micTell({ vrb: 'mic-state', state: 'recording', max: MIC_MAX_MS / 1000 });
+    }, function (err) {
+      micRelease();
+      var name = err && err.name;
+      micTell({ vrb: 'mic-error', reason: name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : 'nomic' });
+    });
+  }
+  function micStop(cancel) {
+    if (cancel) mic.cancel = true;
+    if (!mic.rec) { if (cancel && mic.stream) micRelease(); return; }
+    try { mic.rec.stop(); } catch (e) { micFinish(); }
+  }
+  function micFinish() {
+    var rec = mic.rec;
+    if (!rec) return;
+    mic.rec = null;
+    var secs = (Date.now() - mic.started) / 1000;
+    micRelease();
+    var chunks = mic.chunks;
+    mic.chunks = [];
+    if (mic.cancel) { micTell({ vrb: 'mic-state', state: 'idle' }); return; }
+    var blob = new Blob(chunks, { type: rec.mimeType || 'audio/mp4' });
+    if (secs < 0.7 || !blob.size) { micTell({ vrb: 'mic-error', reason: 'short' }); return; }
+    micTell({ vrb: 'mic-state', state: 'working' });
+    var fr = new FileReader();
+    fr.onerror = function () { micTell({ vrb: 'mic-error', reason: 'failed' }); };
+    fr.onload = function () {
+      var data = String(fr.result || '');
+      fetch(mic.url, {
+        method: 'POST',
+        headers: { authorization: 'Ticket ' + mic.ticket, 'content-type': 'text/plain', 'x-audio-seconds': String(Math.ceil(secs)) },
+        body: data.slice(data.indexOf(',') + 1)
+      }).then(function (r) {
+        return r.json().then(function (j) { return j; }, function () { return { error: 'failed' }; });
+      }).then(function (res) {
+        var t = res && typeof res.text === 'string' ? res.text.trim() : '';
+        if (t) micTell({ vrb: 'mic-text', text: t.slice(0, 4000), used: res.used_minutes, cap: res.cap_minutes });
+        else micTell({ vrb: 'mic-error', reason: res && res.error ? String(res.error) : 'empty' });
+      }, function () { micTell({ vrb: 'mic-error', reason: 'offline' }); });
+    };
+    fr.readAsDataURL(blob);
+  }
+  // Leaving the app (home screen, lock) while recording: stop and drop it, and let go of the microphone.
+  document.addEventListener('visibilitychange', function () { if (document.hidden && (mic.rec || mic.stream)) micStop(true); });
+
+  /**
    * Messages from the app. Apps Script serves it two or three frames down (script.google.com, then a sandbox on
    * *.googleusercontent.com), so a message is accepted only from those origins AND from a window inside OUR
    * frame: any other page could be on googleusercontent.com too.
@@ -276,6 +368,12 @@
       if (typeof d.token === 'string' && /^[0-9a-f]{48,80}$/.test(d.token)) store(TOKEN_KEY, d.token);
     } else if (d.vrb === 'ai-logout') {
       store(TOKEN_KEY, '');
+    } else if (d.vrb === 'mic-start') {
+      micStart(d, e.source, e.origin);
+    } else if (d.vrb === 'mic-stop') {
+      micStop(false);
+    } else if (d.vrb === 'mic-cancel') {
+      micStop(true);
     }
   });
 </script>
