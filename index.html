@@ -54,8 +54,9 @@
     font: 16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   }
 
-  /* #stage is a plain div stretched by offsets (an iframe is a replaced element and would fall back to
-     300x150); the iframe fills it with percentages of a box that is already the right size.
+  /* #stage is a plain div stretched by offsets (an iframe is a replaced element and would fall back to 300x150);
+     the iframe fills it with percentages of a box that is already the right size. fit() below narrows it to the
+     part of the screen above the keyboard.
      The frame stays invisible until the app says it has drawn its first real screen ({vrb:'ready'}), so Google's
      own white outer page never shows. */
   #stage { position: fixed; inset: 0; background: var(--bg); }
@@ -129,24 +130,50 @@
   var appWin = null, appOrigin = '';
 
   /**
-   * Put the viewport back after the keyboard (from the billing dashboard's wrapper). iOS shifts and shrinks the
-   * viewport for the focused field and, in a home-screen app, does not always undo it; the field is in a
-   * cross-origin frame, but visualViewport reports it here. Keyboard up (visual viewport shorter than the layout
-   * viewport): leave it alone. Keyboard gone: undo only what it disturbed.
+   * Keep the app inside the part of the screen she can see. The iPhone keyboard covers the bottom of the screen
+   * without making this page shorter, and the app sits three frames down inside Google's pages, where iOS does
+   * not lift a bottom bar or a sheet's field above the keyboard (two earlier fixes, one moving things inside the
+   * frame, one leaving it to iOS, both failed on the phone). visualViewport reports the visible part here, at the
+   * top, so #stage, and with it every frame inside, is sized to exactly that part: the app's composer and sheets
+   * then sit above the keyboard on their own, like on any page that gets shorter.
+   *
+   * "Keyboard up" is measured against the tallest visible height seen at this width, never window.innerHeight:
+   * in a home-screen app that can shrink with the keyboard too. Pinch-zoomed: left at full size.
    */
-  function settle() {
+  var tallest = 0, tallestW = 0;
+  function fit() {
     var vv = window.visualViewport;
     if (!vv) return;
-    if (vv.height < window.innerHeight - 1) return;
-    if (window.pageYOffset || document.documentElement.scrollTop) window.scrollTo(0, 0);
-    var full = Math.round(vv.height + vv.offsetTop);
-    var want = full > window.innerHeight + 1 ? full + 'px' : '';
-    if (stage.style.height !== want) stage.style.height = want;
+    var top = '', height = '';
+    if (Math.abs((vv.scale || 1) - 1) < 0.01) {
+      var w = Math.round(vv.width), h = Math.round(vv.height), t = Math.max(0, Math.round(vv.offsetTop));
+      if (w !== tallestW) { tallestW = w; tallest = 0; }   // turned sideways or back: measure the full height again
+      if (h > tallest) tallest = h;
+      // Anything but the plain full screen (the keyboard, iOS's own shift, a viewport left short): the visible part.
+      if (t || h < tallest - 1 || Math.abs(h - window.innerHeight) > 1) { top = t ? t + 'px' : ''; height = h + 'px'; }
+    }
+    if (stage.style.top !== top) stage.style.top = top;
+    if (stage.style.height !== height) stage.style.height = height;
+  }
+  function keyboardUp() {
+    var vv = window.visualViewport;
+    return !!vv && Math.round(vv.height) < tallest - 1;
+  }
+
+  /**
+   * After the keyboard (from the billing dashboard's wrapper): a home-screen app does not always undo the scroll
+   * iOS added for the field, so put it back, then fit again.
+   */
+  function settle() {
+    if (!keyboardUp() && (window.pageYOffset || document.documentElement.scrollTop)) window.scrollTo(0, 0);
+    fit();
   }
 
   if (window.visualViewport) {
-    var settleTimer = null;
+    var settleTimer = null, fitFrame = 0;
     var onViewport = function () {
+      // Follow the keyboard at once (next frame); the scroll clean-up waits until it has stopped moving.
+      if (!fitFrame) fitFrame = requestAnimationFrame(function () { fitFrame = 0; fit(); });
       clearTimeout(settleTimer);
       settleTimer = setTimeout(settle, 150);
     };
