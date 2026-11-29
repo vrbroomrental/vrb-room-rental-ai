@@ -144,27 +144,11 @@
     if (stage.style.height !== want) stage.style.height = want;
   }
 
-  /**
-   * The app cannot see the iPhone keyboard (its frame keeps its size); only this page can. So the visible band
-   * of the frame goes to the app whenever the visual viewport moves: top and height in the frame's own pixels,
-   * and whether a keyboard is up. The app fits its sheets and the AI composer into that band.
-   */
-  function sendViewport() {
-    var vv = window.visualViewport;
-    if (!vv || !appWin) return;
-    var r = stage.getBoundingClientRect();
-    var top = Math.max(0, Math.round(vv.offsetTop - r.top));
-    var h = Math.round(Math.min(r.height - top, vv.height));
-    var kb = (window.innerHeight - vv.height) > 80;   // a keyboard, not a toolbar wobble
-    try { appWin.postMessage({ vrb: 'vv', top: top, h: h, kb: kb }, appOrigin); } catch (e) { /* frame gone */ }
-  }
-
   if (window.visualViewport) {
-    var settleTimer = null, vvFrame = 0;
+    var settleTimer = null;
     var onViewport = function () {
       clearTimeout(settleTimer);
       settleTimer = setTimeout(settle, 150);
-      if (!vvFrame) vvFrame = requestAnimationFrame(function () { vvFrame = 0; sendViewport(); });
     };
     window.visualViewport.addEventListener('resize', onViewport);
     window.visualViewport.addEventListener('scroll', onViewport);
@@ -255,7 +239,6 @@
     appOrigin = e.origin;
     if (d.vrb === 'ready') {
       reveal();
-      sendViewport();
     } else if (d.vrb === 'theme') {
       var t = String(d.theme || '');
       store(THEME_KEY, t === 'light' || t === 'dark' ? t : '');
