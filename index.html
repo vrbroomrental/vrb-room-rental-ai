@@ -13,12 +13,12 @@
      (the billing dashboard's wrapper measured the translucent variant leaving a strip under the tab bar). -->
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="VRB AI">
-<!-- ?v=3: the ✨ icons (29 Nov 2026; v3: opaque cream, like the dashboard's); a new query makes phones fetch them again.
+<!-- ?v=4: our own two-star mark (30 Nov 2026, tools/draw-logo.mjs; v3 was the ✨ emoji); a new query makes phones fetch them again.
      iOS keeps the home-screen icon it saved: remove the app from the home screen and add it again to see the new one. -->
-<link rel="apple-touch-icon" sizes="180x180" href="images/icon-180.png?v=3">
-<link rel="icon" type="image/png" sizes="32x32" href="images/favicon-32.png?v=3">
-<link rel="icon" type="image/png" sizes="192x192" href="images/icon-192.png?v=3">
-<link rel="manifest" href="manifest.webmanifest?v=3">
+<link rel="apple-touch-icon" sizes="180x180" href="images/icon-180.png?v=4">
+<link rel="icon" type="image/png" sizes="32x32" href="images/favicon-32.png?v=4">
+<link rel="icon" type="image/png" sizes="192x192" href="images/icon-192.png?v=4">
+<link rel="manifest" href="manifest.webmanifest?v=4">
 
 <meta name="theme-color" content="#EFE8D9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14110C" media="(prefers-color-scheme: dark)">
@@ -73,7 +73,8 @@
     transition: opacity .3s ease;
   }
   #boot.gone { opacity: 0; pointer-events: none; }
-  #boot .mark { font-size: 54px; line-height: 62px; height: 62px; }
+  #boot .mark { height: 62px; }
+  #boot .mark svg { display: block; margin: 0 auto; }
   #boot .name { font-family: var(--serif); font-size: 21px; font-weight: 600; color: var(--ink); letter-spacing: -.01em; }
   #boot .kicker { margin-top: -12px; font-size: 10.5px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--accent); }
   .spin {
@@ -93,7 +94,7 @@
 <body>
 
 <div id="boot">
-  <div class="mark" aria-hidden="true">✨</div>
+  <div class="mark" aria-hidden="true"><svg viewBox="0 0 64 64" width="62" height="62" aria-hidden="true"><defs><linearGradient id="vrbMarkBoot" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E9BA4C"/><stop offset="1" stop-color="#A8771E"/></linearGradient></defs><path fill="url(#vrbMarkBoot)" d="M38 12Q42.6 30.4 61 35Q42.6 39.6 38 58Q33.4 39.6 15 35Q33.4 30.4 38 12ZM15 6.5Q16.9 14.1 24.5 16Q16.9 17.9 15 25.5Q13.1 17.9 5.5 16Q13.1 14.1 15 6.5Z"/></svg></div>
   <div class="name">VRB Room Rental</div>
   <div class="kicker">AI Assistant</div>
   <div class="spin" id="bootSpin" role="status" aria-label="Loading…"></div>
@@ -124,6 +125,8 @@
   var stage = document.getElementById('stage');
   var TOKEN_KEY = 'vrb_ai_token';
   var THEME_KEY = 'vrb_ai_theme';
+  var TOUCH_KEY = 'vrb_ai_touch';      // when the app was last used (it says so at most every 30 s, and on leaving)
+  var IDLE_MS = 10 * 60 * 1000;        // the billing dashboard's: signed out after 10 minutes without use
   // The frame loaded but the app never said "ready": show it anyway. Long enough for Google's inner sandbox frame to
   // paint after its outer page has loaded on a cold start (a shorter wait could show that white outer page).
   var READY_FALLBACK_MS = 4000;
@@ -245,7 +248,8 @@
    * Nothing is kept here: the recording goes once, to that one address, and is dropped.
    */
   var MIC_MAX_MS = 120000;
-  var mic = { rec: null, stream: null, chunks: [], started: 0, timer: null, url: '', ticket: '', to: null, origin: '', cancel: false };
+  var mic = { rec: null, stream: null, chunks: [], started: 0, timer: null, url: '', ticket: '', to: null, origin: '', cancel: false,
+    ctx: null, source: null, meter: null };
   function micTell(msg) { try { if (mic.to) mic.to.postMessage(msg, mic.origin); } catch (e) { /* the app is gone */ } }
   function micType() {
     var types = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
@@ -254,8 +258,42 @@
     }
     return '';
   }
+  /**
+   * How loud she is, about 16 times a second ({vrb:'mic-level', v: 0–1}), for the app's moving sound bars. The audio
+   * context is made on the tap's message (iOS lets sound start only right after a tap) and reused, never recreated.
+   */
+  function micWake() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try {
+      if (!mic.ctx) mic.ctx = new AC();
+      if (mic.ctx.state === 'suspended' && mic.ctx.resume) mic.ctx.resume();
+    } catch (e) { mic.ctx = null; }
+  }
+  function micMeter(stream) {
+    if (!mic.ctx) return;
+    try {
+      if (mic.ctx.state === 'suspended' && mic.ctx.resume) mic.ctx.resume();
+      var an = mic.ctx.createAnalyser();
+      an.fftSize = 512;
+      mic.source = mic.ctx.createMediaStreamSource(stream);
+      mic.source.connect(an);
+      var buf = new Uint8Array(an.fftSize);
+      mic.meter = setInterval(function () {
+        an.getByteTimeDomainData(buf);
+        var sum = 0;
+        for (var i = 0; i < buf.length; i++) { var x = (buf[i] - 128) / 128; sum += x * x; }
+        micTell({ vrb: 'mic-level', v: Math.min(1, Math.sqrt(sum / buf.length) * 5) });
+      }, 60);
+    } catch (e) { /* no levels: the app's bars breathe on their own */ }
+  }
   function micRelease() {
     clearTimeout(mic.timer);
+    clearInterval(mic.meter);
+    mic.meter = null;
+    try { if (mic.source) mic.source.disconnect(); } catch (e) { /* gone */ }
+    mic.source = null;
+    try { if (mic.ctx && mic.ctx.state === 'running' && mic.ctx.suspend) mic.ctx.suspend(); } catch (e) { /* fine */ }
     if (mic.stream) mic.stream.getTracks().forEach(function (t) { t.stop(); });   // the orange dot goes at once
     mic.stream = null;
   }
@@ -271,6 +309,7 @@
       micTell({ vrb: 'mic-error', reason: 'unsupported' });
       return;
     }
+    micWake();
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } }).then(function (stream) {
       if (mic.cancel) { mic.stream = stream; micRelease(); micTell({ vrb: 'mic-state', state: 'idle' }); return; }
       mic.stream = stream;
@@ -285,6 +324,7 @@
       mic.started = Date.now();
       mic.timer = setTimeout(function () { micStop(false); }, MIC_MAX_MS);
       micTell({ vrb: 'mic-state', state: 'recording', max: MIC_MAX_MS / 1000 });
+      micMeter(stream);
     }, function (err) {
       micRelease();
       var name = err && err.name;
@@ -363,11 +403,18 @@
       store(THEME_KEY, t === 'light' || t === 'dark' ? t : '');
       wearTheme(t);
     } else if (d.vrb === 'ai-hello') {
-      try { e.source.postMessage({ vrb: 'ai-token', token: read(TOKEN_KEY) }, e.origin); } catch (err) { /* gone */ }
+      // Like the billing dashboard: a sign-in not used for 10 minutes (or never timed) is dropped, not handed back.
+      var last = Number(read(TOUCH_KEY) || 0), kept = read(TOKEN_KEY);
+      if (kept && (!last || Date.now() - last >= IDLE_MS)) { store(TOKEN_KEY, ''); store(TOUCH_KEY, ''); kept = ''; }
+      try { e.source.postMessage({ vrb: 'ai-token', token: kept }, e.origin); } catch (err) { /* gone */ }
     } else if (d.vrb === 'ai-token') {
-      if (typeof d.token === 'string' && /^[0-9a-f]{48,80}$/.test(d.token)) store(TOKEN_KEY, d.token);
+      if (typeof d.token === 'string' && /^[0-9a-f]{48,80}$/.test(d.token)) { store(TOKEN_KEY, d.token); store(TOUCH_KEY, String(Date.now())); }
+    } else if (d.vrb === 'ai-touch') {
+      var at = Number(d.at) || 0;
+      if (read(TOKEN_KEY)) store(TOUCH_KEY, String(at > 0 && at <= Date.now() ? at : Date.now()));
     } else if (d.vrb === 'ai-logout') {
       store(TOKEN_KEY, '');
+      store(TOUCH_KEY, '');
     } else if (d.vrb === 'mic-start') {
       micStart(d, e.source, e.origin);
     } else if (d.vrb === 'mic-stop') {
