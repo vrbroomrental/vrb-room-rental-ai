@@ -160,6 +160,7 @@
   var boot = document.getElementById('boot');
   var stage = document.getElementById('stage');
   var TOKEN_KEY = 'vrb_ai_token';
+  var DEVICE_KEY = 'vrb_ai_device';    // "this phone has signed in before": kept when signing out
   var THEME_KEY = 'vrb_ai_theme';
   var TOUCH_KEY = 'vrb_ai_touch';      // when the app was last used (it says so at most every 30 s, and on leaving)
   var IDLE_MS = 10 * 60 * 1000;        // the billing dashboard's: signed out after 10 minutes without use
@@ -660,8 +661,10 @@
       // Like the billing dashboard: a sign-in not used for 10 minutes (or never timed) is dropped, not handed back.
       var last = Number(read(TOUCH_KEY) || 0), kept = read(TOKEN_KEY);
       if (kept && (!last || Date.now() - last >= IDLE_MS)) { store(TOKEN_KEY, ''); store(TOUCH_KEY, ''); kept = ''; }
-      try { e.source.postMessage({ vrb: 'ai-token', token: kept }, e.origin); } catch (err) { /* gone */ }
+      // The device code says "this phone has signed in before" (not a sign-in: the code is still asked for).
+      try { e.source.postMessage({ vrb: 'ai-token', token: kept, device: read(DEVICE_KEY) }, e.origin); } catch (err) { /* gone */ }
     } else if (d.vrb === 'ai-token') {
+      if (typeof d.device === 'string' && /^[0-9a-f]{48,80}$/.test(d.device)) store(DEVICE_KEY, d.device);
       if (typeof d.token === 'string' && /^[0-9a-f]{48,80}$/.test(d.token)) { store(TOKEN_KEY, d.token); store(TOUCH_KEY, String(Date.now())); }
     } else if (d.vrb === 'ai-touch') {
       var at = Number(d.at) || 0;
